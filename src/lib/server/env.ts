@@ -60,39 +60,93 @@ export function getOptionalReservationCookieSecret(): string | undefined {
   return readNonEmpty("RESERVATION_COOKIE_SECRET");
 }
 
-export interface EmailProviderConfig {
+export interface ResendEmailProviderConfig {
   readonly provider: "resend";
   readonly apiKey: string;
   readonly from: string;
   readonly replyTo?: string;
 }
 
+export interface AppsScriptEmailProviderConfig {
+  readonly provider: "appsscript";
+  readonly url: string;
+  readonly secret: string;
+  readonly from?: string;
+  readonly replyTo?: string;
+}
+
+export type EmailProviderConfig =
+  | ResendEmailProviderConfig
+  | AppsScriptEmailProviderConfig;
+
 export function getEmailProviderConfig(): EmailProviderConfig {
   const provider = (readNonEmpty("EMAIL_PROVIDER") ?? "resend").toLowerCase();
   const from = readNonEmpty("EMAIL_FROM");
   const replyTo = readNonEmpty("EMAIL_REPLY_TO");
 
-  if (!from) {
-    throw new ConfigurationError(
-      "Email delivery sender address is not configured."
-    );
+  if (provider === "appsscript") {
+    const url = readNonEmpty("APPS_SCRIPT_URL");
+    const secret = readNonEmpty("APPS_SCRIPT_SECRET");
+
+    if (!url || !secret) {
+      throw new ConfigurationError(
+        "Email delivery service (Apps Script) is not configured."
+      );
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      throw new ConfigurationError(
+        "Email delivery service (Apps Script) URL is invalid."
+      );
+    }
+
+    if (parsedUrl.protocol !== "https:") {
+      throw new ConfigurationError(
+        "Email delivery service (Apps Script) URL must use HTTPS."
+      );
+    }
+
+    const config: {
+      provider: "appsscript";
+      url: string;
+      secret: string;
+      from?: string;
+      replyTo?: string;
+    } = {
+      provider: "appsscript",
+      url,
+      secret,
+    };
+    if (from) config.from = from;
+    if (replyTo) config.replyTo = replyTo;
+    return config;
   }
 
-  if (provider !== "resend") {
-    throw new ConfigurationError(
-      `Unsupported EMAIL_PROVIDER "${provider}" for Cloudflare Workers. Use EMAIL_PROVIDER="resend" (HTTP fetch API).`
-    );
+  if (provider === "resend") {
+    if (!from) {
+      throw new ConfigurationError(
+        "Email delivery sender address is not configured."
+      );
+    }
+
+    const apiKey = readNonEmpty("RESEND_API_KEY");
+    if (!apiKey) {
+      throw new ConfigurationError(
+        "Email delivery service (Resend) is not configured."
+      );
+    }
+
+    return replyTo
+      ? { provider: "resend", apiKey, from, replyTo }
+      : { provider: "resend", apiKey, from };
   }
 
-  const apiKey = readNonEmpty("RESEND_API_KEY");
-  if (!apiKey) {
-    throw new ConfigurationError(
-      "Email delivery service (Resend) is not configured."
-    );
-  }
-  return replyTo
-    ? { provider: "resend", apiKey, from, replyTo }
-    : { provider: "resend", apiKey, from };
+  throw new ConfigurationError(
+    `Unsupported EMAIL_PROVIDER "${provider}" for Cloudflare Workers. Use EMAIL_PROVIDER="appsscript" or "resend".`
+  );
 }
 
 export function getConfiguredAppOrigin(): string | undefined {

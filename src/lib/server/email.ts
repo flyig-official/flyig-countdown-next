@@ -1,12 +1,20 @@
 import { FOUNDING_BENEFITS } from "@/lib/founding/contracts";
 import {
   getEmailProviderConfig,
-  type EmailProviderConfig,
+  type AppsScriptEmailProviderConfig,
+  type ResendEmailProviderConfig,
 } from "@/lib/server/env";
 
 export interface EmailSendResult {
-  readonly provider: "resend";
+  readonly provider: "resend" | "appsscript";
   readonly messageId?: string;
+}
+
+interface EmailMessage {
+  readonly to: string;
+  readonly subject: string;
+  readonly html: string;
+  readonly text: string;
 }
 
 function escapeHtml(text: string): string {
@@ -18,13 +26,128 @@ function escapeHtml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
+function sanitizeRemoteError(
+  raw: string,
+  secretsToRedact: readonly string[] = []
+): string {
+  let cleaned = raw;
+  for (const secret of secretsToRedact) {
+    if (secret.length > 0) {
+      cleaned = cleaned.replaceAll(secret, "[REDACTED]");
+    }
+  }
+  return cleaned.replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
+/**
+ * Workers-native HTTP email delivery via Google Apps Script Web App (pure standard fetch).
+ * Confirms delivery strictly when HTTP status is 2xx AND JSON body contains `ok: true`.
+ */
+async function sendViaAppsScript(
+  config: AppsScriptEmailProviderConfig,
+  message: EmailMessage
+): Promise<EmailSendResult> {
+  const payload: Record<string, unknown> = {
+    secret: config.secret,
+    to: message.to,
+    subject: message.subject,
+    html: message.html,
+    text: message.text,
+  };
+  if (config.from) {
+    payload.from = config.from;
+  }
+  if (config.replyTo) {
+    payload.replyTo = config.replyTo;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(config.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+      redirect: "follow",
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    const reason =
+      err instanceof Error
+        ? sanitizeRemoteError(err.message, [config.secret, config.url])
+        : "network error";
+    throw new Error(`Apps Script delivery request failed: ${reason}`);
+  }
+
+  const rawBody = await response.text().catch(() => "");
+  const redactList = [config.secret, config.url];
+
+  if (!response.ok) {
+    const snippet = sanitizeRemoteError(rawBody, redactList);
+    throw new Error(
+      snippet
+        ? `Apps Script delivery failed (${response.status}): ${snippet}`
+        : `Apps Script delivery failed (${response.status}).`
+    );
+  }
+
+  if (!rawBody.trim()) {
+    throw new Error(
+      "Apps Script delivery failed: empty response (expected ok: true)."
+    );
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(rawBody);
+  } catch {
+    throw new Error(
+      "Apps Script delivery failed: invalid non-JSON response (expected ok: true)."
+    );
+  }
+
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !("ok" in data) ||
+    (data as { ok?: unknown }).ok !== true
+  ) {
+    const remoteError =
+      typeof data === "object" &&
+      data !== null &&
+      "error" in data &&
+      typeof (data as { error?: unknown }).error === "string"
+        ? sanitizeRemoteError((data as { error: string }).error, redactList)
+        : "";
+    throw new Error(
+      remoteError
+        ? `Apps Script delivery rejected: ${remoteError}`
+        : "Apps Script delivery failed: response did not confirm ok: true."
+    );
+  }
+
+  const record = data as { messageId?: unknown; id?: unknown };
+  const messageId =
+    typeof record.messageId === "string" && record.messageId.trim().length > 0
+      ? record.messageId.trim()
+      : typeof record.id === "string" && record.id.trim().length > 0
+        ? record.id.trim()
+        : undefined;
+
+  return messageId
+    ? { provider: "appsscript", messageId }
+    : { provider: "appsscript" };
+}
+
 /**
  * Workers-native HTTP email delivery via Resend REST API (pure standard fetch).
  * Zero Node.js TCP/TLS socket dependencies — runs identically on Node.js and Cloudflare Workers.
  */
 async function sendViaResend(
-  config: EmailProviderConfig,
-  message: { to: string; subject: string; html: string; text: string }
+  config: ResendEmailProviderConfig,
+  message: EmailMessage
 ): Promise<EmailSendResult> {
   const payload: Record<string, unknown> = {
     from: config.from,
@@ -50,7 +173,7 @@ async function sendViaResend(
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
     throw new Error(
-      `Resend delivery failed (${response.status}): ${errText.slice(0, 240)}`
+      `Resend delivery failed (${response.status}): ${sanitizeRemoteError(errText, [config.apiKey])}`
     );
   }
 
@@ -60,14 +183,14 @@ async function sendViaResend(
     : { provider: "resend" };
 }
 
-async function dispatchEmail(message: {
-  to: string;
-  subject: string;
-  html: string;
-  text: string;
-}): Promise<EmailSendResult> {
+async function dispatchEmail(message: EmailMessage): Promise<EmailSendResult> {
   const config = getEmailProviderConfig();
-  return sendViaResend(config, message);
+  switch (config.provider) {
+    case "appsscript":
+      return sendViaAppsScript(config, message);
+    case "resend":
+      return sendViaResend(config, message);
+  }
 }
 
 export async function sendOtpEmail(params: {
