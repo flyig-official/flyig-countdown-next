@@ -13,7 +13,7 @@ const outfit = localFont({
 
 export const metadata: Metadata = {
   title: "Flyig",
-  description: "Flyig countdown to January 1, 2027, 12:00 AM IST.",
+  description: "Flyig countdown to January 2, 2027, 12:00 AM IST.",
 };
 
 export const viewport: Viewport = {

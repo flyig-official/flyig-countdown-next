@@ -13,7 +13,7 @@ export const FOUNDING_BENEFITS = [
   "Lifetime access to Flyig core workspace features at no recurring base fee.",
   "Monthly AI usage allowance under published fair-use limits (not unlimited AI usage).",
   "Single-use, non-transferable Founding Access Code redeemable only by your verified email.",
-  "Verification must complete on our server before January 1, 2027, 12:00 AM IST.",
+  "Verification must complete on our server before January 2, 2027, 12:00 AM IST.",
 ] as const;
 
 export function normalizeEmail(email: string): string {
