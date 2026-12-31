@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js & OpenNext / Cloudflare build outputs
+.next/
+out/
+.open-next/
+.wrangler/
+
+# Environment variables & local secrets (never commit real secrets)
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+# TypeScript & debug logs
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

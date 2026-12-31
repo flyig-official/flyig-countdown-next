@@ -1,0 +1,401 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-sky-base: #f2f8fe;
+  --color-sky-zenith: #d8ecfc;
+  --color-sky-mid: #e8f3fd;
+  --color-sky-horizon: #fbfdff;
+  --color-ink-obsidian: #05070a;
+  --font-display: var(--font-outfit), "Helvetica Neue", "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html,
+  body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--color-sky-base);
+    color: var(--color-ink-obsidian);
+    font-family: var(--font-display);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: geometricPrecision;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  body {
+    position: relative;
+    touch-action: manipulation;
+  }
+}
+
+/* Soft, barely-there airy sky-blue studio atmosphere */
+.sky-backdrop {
+  background:
+    radial-gradient(ellipse 95% 70% at 50% -6%, #d8ecfc 0%, rgba(216, 236, 252, 0) 68%),
+    radial-gradient(ellipse 75% 58% at 18% 88%, rgba(226, 241, 253, 0.65) 0%, rgba(226, 241, 253, 0) 70%),
+    linear-gradient(180deg, #e8f3fd 0%, #f2f8fe 52%, #fbfdff 100%);
+}
+
+/* Interactive Liquid-Glass capsule container for the top-center Flyig logo */
+.flyig-liquid-pill {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(232, 244, 255, 0.34) 55%,
+    rgba(218, 237, 254, 0.44) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -2px 6px rgba(96, 158, 224, 0.18),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.55),
+    0 12px 32px -10px rgba(18, 60, 108, 0.16),
+    0 2px 10px -2px rgba(18, 60, 108, 0.07);
+  will-change: transform, opacity;
+  transition: box-shadow 260ms ease;
+}
+
+.flyig-liquid-pill:hover {
+  box-shadow:
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 1),
+    inset 0 -3px 10px rgba(84, 156, 230, 0.24),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.72),
+    0 16px 38px -10px rgba(16, 62, 118, 0.22),
+    0 4px 12px -2px rgba(16, 62, 118, 0.09);
+}
+
+.liquid-pill-caustic {
+  background: radial-gradient(
+    ellipse 42% 65% at 50% 50%,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(196, 226, 255, 0.42) 45%,
+    rgba(255, 255, 255, 0) 78%
+  );
+  will-change: transform, opacity;
+}
+
+/* True CSS 3D perspective stage & extrusion plane */
+.timer-perspective {
+  perspective: 1120px;
+  perspective-origin: 50% 48%;
+  will-change: transform, opacity;
+}
+
+.timer-3d-sculpture {
+  transform-style: preserve-3d;
+  transform-origin: 50% 50%;
+  transform: rotateX(4deg) rotateY(-6deg) translate3d(0, 0, 0);
+  will-change: transform;
+}
+
+.timer-extrusion-stack {
+  transform-style: preserve-3d;
+}
+
+/* Shared typographic metrics across face, extruded Z-slices, and cast shadows */
+.timer-layer-metrics {
+  font-family: var(--font-display);
+  font-size: clamp(3.35rem, 15.2vw, 15.25rem);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+  white-space: nowrap;
+}
+
+.is-extended .timer-layer-metrics {
+  font-size: clamp(2.45rem, 11.1vw, 11.1rem);
+}
+
+.timer-shadow-ambient {
+  color: rgba(10, 30, 56, 0.16);
+  filter: blur(18px);
+  will-change: transform;
+}
+
+.timer-shadow-contact {
+  color: rgba(8, 22, 42, 0.14);
+  filter: blur(6px);
+  will-change: transform;
+}
+
+/* Subtle glass status pill & interactive liquid-glass button/panel tokens */
+.liquid-glass-pill {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(240, 247, 255, 0.44) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(120, 165, 210, 0.14),
+    0 10px 28px -10px rgba(18, 60, 108, 0.14),
+    0 2px 8px -2px rgba(18, 60, 108, 0.06);
+}
+
+.liquid-glass-button {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(236, 245, 255, 0.56) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(112, 156, 202, 0.18),
+    0 12px 30px -10px rgba(16, 52, 94, 0.16),
+    0 2px 8px -2px rgba(16, 52, 94, 0.08);
+}
+
+.liquid-glass-button:hover:not(:disabled) {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(240, 247, 255, 0.68) 100%
+  );
+}
+
+.liquid-glass-panel {
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.76) 0%,
+    rgba(242, 248, 255, 0.58) 55%,
+    rgba(234, 244, 254, 0.64) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(120, 165, 210, 0.16),
+    0 24px 64px -20px rgba(14, 48, 86, 0.2),
+    0 6px 20px -6px rgba(14, 48, 86, 0.09);
+}
+
+.glass-input {
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(206, 224, 242, 0.85);
+  box-shadow: inset 0 1px 2px rgba(16, 48, 86, 0.04);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.glass-input:focus {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(112, 152, 194, 0.85);
+}
+
+.glass-icon-button {
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+}
+
+.glass-icon-button:hover {
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.liquid-primary-button {
+  background: linear-gradient(180deg, #1b2430 0%, #06090e 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 10px 24px -8px rgba(5, 10, 18, 0.42);
+}
+
+.liquid-primary-button:hover:not(:disabled) {
+  background: linear-gradient(180deg, #243040 0%, #0a0e16 100%);
+}
+
+/* Frameless on-canvas conversational inputs (zero box/card background) */
+.frameless-input {
+  border: 0;
+  border-bottom: 1.5px solid rgba(20, 44, 72, 0.22);
+  border-radius: 0;
+  transition: border-color 220ms ease;
+}
+
+.frameless-input:focus {
+  border-bottom-color: rgba(5, 7, 10, 0.85);
+}
+
+.frameless-otp-input {
+  border: 0;
+  border-bottom: 2px solid rgba(20, 44, 72, 0.24);
+  border-radius: 0;
+  transition: border-color 200ms ease, transform 200ms ease;
+}
+
+.frameless-otp-input:focus {
+  border-bottom-color: #05070a;
+  transform: translateY(-1px);
+}
+
+.enter-chip {
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 18px -8px rgba(18, 60, 108, 0.14);
+}
+
+.enter-chip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+/* Softly curved numeral corners via subtle morphological fillet */
+.timer-depth-slice,
+.timer-front-face {
+  backface-visibility: hidden;
+  filter: url(#soft-corner-fillet);
+}
+
+/*
+ * Feathered progressive vertical fade mask:
+ * Digits softly dissolve/blur away as they rise out through the top edge
+ * and emerge cleanly through the feathered bottom mist — zero hard cut line.
+ */
+.digit-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.635em;
+  height: 1.18em;
+  margin-block: -0.12em;
+  overflow: visible;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.3) 12%,
+    rgba(0, 0, 0, 0.85) 21%,
+    #000 28%,
+    #000 72%,
+    rgba(0, 0, 0, 0.85) 79%,
+    rgba(0, 0, 0, 0.3) 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.3) 12%,
+    rgba(0, 0, 0, 0.85) 21%,
+    #000 28%,
+    #000 72%,
+    rgba(0, 0, 0, 0.85) 79%,
+    rgba(0, 0, 0, 0.3) 88%,
+    transparent 100%
+  );
+}
+
+.digit-glyph {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity, filter;
+}
+
+/*
+ * Deep rich obsidian-black satin finish with just a soft, diffused sheen whisper:
+ * Unmistakably black typography, ultra-smooth feathered luminance, zero line.
+ */
+.timer-front-face .digit-glyph {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  -webkit-background-clip: text;
+  background-image: radial-gradient(
+    ellipse 88% 82% at 50% 42%,
+    #2d3540 0%,
+    #181d25 28%,
+    #0b0d12 58%,
+    #040507 80%,
+    #020203 100%
+  );
+  background-size: 240% 240%;
+  background-position: 50% 42%;
+}
+
+.sep-slot {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.21em;
+  width: 0.235em;
+  height: 0.94em;
+}
+
+.sep-dot {
+  display: block;
+  width: 0.088em;
+  height: 0.088em;
+  border-radius: 50%;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.timer-front-face .sep-dot {
+  background-image: radial-gradient(
+    ellipse 110% 110% at 46% 38%,
+    #343e4c 0%,
+    #171c24 42%,
+    #080a0e 76%,
+    #020304 100%
+  );
+  background-size: 220% 220%;
+  background-position: 50% 42%;
+}
+
+/* Responsive fine-tuning for narrow screens */
+@media (max-width: 640px) {
+  .timer-perspective {
+    perspective: 760px;
+  }
+
+  .timer-layer-metrics {
+    font-size: clamp(2.85rem, 17.8vw, 5.2rem);
+  }
+
+  .is-extended .timer-layer-metrics {
+    font-size: clamp(2.08rem, 12.6vw, 4rem);
+  }
+
+  .timer-shadow-ambient {
+    filter: blur(12px);
+  }
+}
+
+@media (max-width: 380px) {
+  .timer-layer-metrics {
+    font-size: clamp(2.45rem, 17.2vw, 3.55rem);
+  }
+
+  .is-extended .timer-layer-metrics {
+    font-size: clamp(1.8rem, 12.2vw, 2.7rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flyig-liquid-pill,
+  .liquid-pill-caustic,
+  .timer-perspective,
+  .timer-3d-sculpture,
+  .timer-shadow-ambient,
+  .timer-shadow-contact,
+  .digit-glyph {
+    will-change: auto;
+  }
+}
