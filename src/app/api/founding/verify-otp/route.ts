@@ -11,8 +11,10 @@ import {
   generateFoundingAccessCode,
   hashAccessCode,
   hashOtp,
+  hashRateLimitKey,
   signReservationCookie,
 } from "@/lib/server/crypto";
+import { getCloudflareRuntimeEnv } from "@/lib/server/d1";
 import { sendFoundingConfirmationEmail } from "@/lib/server/email";
 import { ConfigurationError, getCryptoSecrets } from "@/lib/server/env";
 import {
@@ -21,21 +23,14 @@ import {
   jsonNoStore,
   verifySameOrigin,
 } from "@/lib/server/http";
-import { checkAndRecordRateLimit } from "@/lib/server/rate-limit";
-import { getSupabaseAdminClient } from "@/lib/server/supabase";
+import { getFoundingStore } from "@/lib/server/storage";
 
 export const dynamic = "force-dynamic";
 
-interface VerifyRpcRow {
-  result_code: string;
-  registration_id: string | null;
-  full_name: string | null;
-  email_display: string | null;
-  attempts_remaining: number;
-}
-
 export async function POST(request: NextRequest) {
-  if (!verifySameOrigin(request)) {
+  const runtimeEnv = await getCloudflareRuntimeEnv();
+
+  if (!verifySameOrigin(request, runtimeEnv)) {
     return apiError(403, "FORBIDDEN_ORIGIN", "Cross-origin request rejected.");
   }
 
@@ -67,15 +62,14 @@ export async function POST(request: NextRequest) {
   const { email, code } = parsed.data;
 
   try {
-    const secrets = getCryptoSecrets();
-    const supabase = getSupabaseAdminClient();
+    const secrets = getCryptoSecrets(runtimeEnv);
+    const store = await getFoundingStore(runtimeEnv);
     const clientIp = getClientIp(request);
 
     // Rate limit verification attempts per IP & email
-    const ipLimit = await checkAndRecordRateLimit(supabase, {
+    const ipLimit = await store.checkAndRecordRateLimit({
       scope: "otp_verify_ip",
-      key: clientIp,
-      secret: secrets.rateLimitHashSecret,
+      keyHash: hashRateLimitKey("otp_verify_ip", clientIp, secrets.rateLimitHashSecret),
       limit: 20,
       windowSeconds: 900,
     });
@@ -88,10 +82,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const emailLimit = await checkAndRecordRateLimit(supabase, {
+    const emailLimit = await store.checkAndRecordRateLimit({
       scope: "otp_verify_email",
-      key: email,
-      secret: secrets.rateLimitHashSecret,
+      keyHash: hashRateLimitKey("otp_verify_email", email, secrets.rateLimitHashSecret),
       limit: 10,
       windowSeconds: 900,
     });
@@ -108,37 +101,16 @@ export async function POST(request: NextRequest) {
     const accessCode = generateFoundingAccessCode();
     const accessCodeHash = hashAccessCode(accessCode, secrets.accessCodeHashSecret);
     const accessCodeLast4 = accessCode.slice(-4);
-    const deadlineIso = new Date(TARGET_TIMESTAMP_MS).toISOString();
 
-    const { data: rpcRows, error: rpcError } = await supabase.rpc(
-      "verify_founding_otp",
-      {
-        p_email_normalized: email,
-        p_otp_hash: otpHash,
-        p_access_code_hash: accessCodeHash,
-        p_access_code_last4: accessCodeLast4,
-        p_deadline: deadlineIso,
-      }
-    );
+    const result = await store.verifyFoundingOtp({
+      emailNormalized: email,
+      otpHash,
+      accessCodeHash,
+      accessCodeLast4,
+      deadlineMs: TARGET_TIMESTAMP_MS,
+    });
 
-    if (rpcError) {
-      console.error("[founding/verify-otp] rpc error:", rpcError.message);
-      return apiError(
-        500,
-        "DATABASE_ERROR",
-        "Verification could not be completed right now."
-      );
-    }
-
-    const row = (Array.isArray(rpcRows) ? rpcRows[0] : rpcRows) as
-      | VerifyRpcRow
-      | undefined;
-
-    if (!row) {
-      return apiError(500, "DATABASE_ERROR", "Verification returned no result.");
-    }
-
-    switch (row.result_code) {
+    switch (result.resultCode) {
       case "DEADLINE_PASSED":
         return apiError(
           410,
@@ -174,57 +146,50 @@ export async function POST(request: NextRequest) {
         return apiError(
           401,
           "OTP_INVALID",
-          row.attempts_remaining > 0
-            ? `Incorrect code. ${row.attempts_remaining} attempt${row.attempts_remaining === 1 ? "" : "s"} remaining.`
+          result.attemptsRemaining > 0
+            ? `Incorrect code. ${result.attemptsRemaining} attempt${result.attemptsRemaining === 1 ? "" : "s"} remaining.`
             : "Incorrect code. Please request a new verification code.",
-          { attemptsRemaining: row.attempts_remaining }
+          { attemptsRemaining: result.attemptsRemaining }
         );
       case "VERIFIED":
         break;
-      default:
-        return apiError(500, "VERIFICATION_FAILED", "Unable to verify code.");
     }
 
-    const registrationId = row.registration_id;
-    const fullName = row.full_name ?? "Founding Member";
-    const verifiedEmail = row.email_display ?? email;
-
-    if (!registrationId) {
-      return apiError(500, "DATABASE_ERROR", "Missing registration record.");
-    }
+    const { registrationId, fullName, emailDisplay: verifiedEmail } = result;
 
     // Attempt real personalized confirmation email delivery & persist honest status
     let emailDelivery: { status: "sent" | "failed"; error?: string };
     try {
-      const sendResult = await sendFoundingConfirmationEmail({
-        to: verifiedEmail,
-        fullName,
-        accessCode,
-      });
+      const sendResult = await sendFoundingConfirmationEmail(
+        {
+          to: verifiedEmail,
+          fullName,
+          accessCode,
+        },
+        runtimeEnv
+      );
 
-      await supabase
-        .from("founding_registrations")
-        .update({
-          email_delivery_status: "sent",
-          email_delivery_provider: sendResult.provider,
-          email_delivery_error: null,
-          email_sent_at: new Date().toISOString(),
-        })
-        .eq("id", registrationId);
+      await store.updateEmailDeliveryStatus({
+        registrationId,
+        status: "sent",
+        provider: sendResult.provider,
+        error: null,
+        sentAtIso: new Date().toISOString(),
+      });
 
       emailDelivery = { status: "sent" };
     } catch (emailErr) {
       const safeReason =
-        emailErr instanceof Error ? emailErr.message.slice(0, 200) : "Email delivery failed";
+        emailErr instanceof Error
+          ? emailErr.message.slice(0, 200)
+          : "Email delivery failed";
       console.error("[founding/verify-otp] confirmation email failed:", safeReason);
 
-      await supabase
-        .from("founding_registrations")
-        .update({
-          email_delivery_status: "failed",
-          email_delivery_error: safeReason,
-        })
-        .eq("id", registrationId);
+      await store.updateEmailDeliveryStatus({
+        registrationId,
+        status: "failed",
+        error: safeReason,
+      });
 
       emailDelivery = {
         status: "failed",

@@ -55,6 +55,7 @@ export const RequestOtpSchema = z.object({
       (value) => value === undefined || /^[+]?[0-9\s().-]{7,24}$/.test(value),
       "Please enter a valid phone number or leave it blank."
     ),
+  turnstileToken: z.string().trim().max(4096).optional(),
 });
 
 export type RequestOtpInput = z.infer<typeof RequestOtpSchema>;

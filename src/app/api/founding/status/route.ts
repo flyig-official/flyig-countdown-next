@@ -5,6 +5,7 @@ import {
   RESERVATION_COOKIE_NAME,
   verifyReservationCookie,
 } from "@/lib/server/crypto";
+import { getCloudflareRuntimeEnv } from "@/lib/server/d1";
 import { getOptionalReservationCookieSecret } from "@/lib/server/env";
 import { jsonNoStore } from "@/lib/server/http";
 
@@ -14,7 +15,8 @@ export async function GET(request: NextRequest) {
   const serverTimeMs = Date.now();
   const isOpen = serverTimeMs < TARGET_TIMESTAMP_MS;
 
-  const cookieSecret = getOptionalReservationCookieSecret();
+  const runtimeEnv = await getCloudflareRuntimeEnv();
+  const cookieSecret = getOptionalReservationCookieSecret(runtimeEnv);
   const rawCookie = request.cookies.get(RESERVATION_COOKIE_NAME)?.value;
   const verifiedPayload =
     cookieSecret && rawCookie

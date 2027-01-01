@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { ApiErrorBody } from "@/lib/founding/contracts";
-import { getConfiguredAppOrigin } from "@/lib/server/env";
+import {
+  getConfiguredAppOrigin,
+  type RuntimeEnvRecord,
+} from "@/lib/server/env";
 
 export function jsonNoStore<T>(body: T, status = 200): NextResponse<T> {
   return NextResponse.json(body, {
@@ -25,7 +28,10 @@ export function apiError(
 /**
  * Same-origin CSRF guard for state-mutating routes.
  */
-export function verifySameOrigin(request: NextRequest): boolean {
+export function verifySameOrigin(
+  request: NextRequest,
+  runtimeEnv?: RuntimeEnvRecord
+): boolean {
   const fetchSite = request.headers.get("sec-fetch-site");
   if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
     return false;
@@ -37,7 +43,7 @@ export function verifySameOrigin(request: NextRequest): boolean {
     return true;
   }
 
-  const allowedOrigin = getConfiguredAppOrigin();
+  const allowedOrigin = getConfiguredAppOrigin(runtimeEnv);
   if (allowedOrigin) {
     return origin === allowedOrigin;
   }

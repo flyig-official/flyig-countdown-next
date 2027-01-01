@@ -1,21 +1,36 @@
+import type { WorkerMailerOptions, EmailOptions } from "worker-mailer";
 import { FOUNDING_BENEFITS } from "@/lib/founding/contracts";
 import {
   getEmailProviderConfig,
   type AppsScriptEmailProviderConfig,
+  type GmailEmailProviderConfig,
   type ResendEmailProviderConfig,
+  type RuntimeEnvRecord,
 } from "@/lib/server/env";
 
 export interface EmailSendResult {
-  readonly provider: "resend" | "appsscript";
+  readonly provider: "gmail" | "resend" | "appsscript";
   readonly messageId?: string;
 }
 
-interface EmailMessage {
+export interface EmailMessage {
   readonly to: string;
   readonly subject: string;
   readonly html: string;
   readonly text: string;
 }
+
+export interface MailerConnection {
+  send(options: EmailOptions): Promise<void>;
+  close(error?: Error): Promise<void>;
+}
+
+export type MailerConnectFn = (
+  options: WorkerMailerOptions
+) => Promise<MailerConnection>;
+
+const GMAIL_CONNECT_TIMEOUT_MS = 12_000;
+const GMAIL_SEND_TIMEOUT_MS = 18_000;
 
 function escapeHtml(text: string): string {
   return text
@@ -39,9 +54,129 @@ function sanitizeRemoteError(
   return cleaned.replace(/\s+/g, " ").trim().slice(0, 240);
 }
 
+function parseDisplayEmail(
+  raw: string,
+  enforcedEmail?: string
+): { name?: string; email: string } {
+  const match = raw.match(/^\s*"?([^"<]+?)"?\s*<([^>]+)>\s*$/);
+  if (match && match[1] && match[2]) {
+    return {
+      name: match[1].trim(),
+      email: enforcedEmail ?? match[2].trim(),
+    };
+  }
+  return enforcedEmail ? { email: enforcedEmail } : { email: raw.trim() };
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function defaultMailerConnect(
+  options: WorkerMailerOptions
+): Promise<MailerConnection> {
+  const { WorkerMailer } = await import("worker-mailer");
+  return WorkerMailer.connect(options);
+}
+
 /**
- * Workers-native HTTP email delivery via Google Apps Script Web App (pure standard fetch).
- * Confirms delivery strictly when HTTP status is 2xx AND JSON body contains `ok: true`.
+ * Cloudflare Workers-native Gmail SMTP delivery via worker-mailer (smtp.gmail.com:465 TLS).
+ * Handles connection failures, timeouts, authentication rejections, and SMTP errors,
+ * always closing the socket safely and never reporting success on failure.
+ */
+export async function sendViaGmail(
+  config: GmailEmailProviderConfig,
+  message: EmailMessage,
+  connectFn: MailerConnectFn = defaultMailerConnect
+): Promise<EmailSendResult> {
+  const redactList = [config.appPassword, config.user];
+  let mailer: MailerConnection | null = null;
+  let sendError: Error | undefined;
+
+  try {
+    mailer = await withTimeout(
+      connectFn({
+        host: config.host,
+        port: config.port,
+        secure: config.secure,
+        startTls: false,
+        authType: ["plain", "login"],
+        credentials: {
+          username: config.user,
+          password: config.appPassword,
+        },
+        socketTimeoutMs: GMAIL_CONNECT_TIMEOUT_MS,
+        responseTimeoutMs: GMAIL_SEND_TIMEOUT_MS,
+        // LogLevel.NONE = 4 — never emit SMTP commands or base64 auth headers into logs
+        logLevel: 4,
+      }),
+      GMAIL_CONNECT_TIMEOUT_MS,
+      "Gmail SMTP connection timed out."
+    );
+
+    const fromAddress = parseDisplayEmail(config.from, config.user);
+    const emailOptions: EmailOptions = {
+      from: fromAddress,
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+      ...(config.replyTo ? { reply: parseDisplayEmail(config.replyTo) } : {}),
+    };
+
+    await withTimeout(
+      mailer.send(emailOptions),
+      GMAIL_SEND_TIMEOUT_MS,
+      "Gmail SMTP send timed out."
+    );
+
+    return { provider: "gmail" };
+  } catch (err) {
+    const rawMsg =
+      err instanceof Error ? err.message : "Gmail SMTP delivery failed";
+    const safeMsg = sanitizeRemoteError(rawMsg, redactList);
+    sendError = new Error(
+      safeMsg
+        ? `Gmail SMTP error: ${safeMsg}`
+        : "Gmail SMTP delivery failed."
+    );
+    throw sendError;
+  } finally {
+    if (mailer) {
+      try {
+        await withTimeout(
+          mailer.close(sendError),
+          3_000,
+          "SMTP close timed out"
+        );
+      } catch {
+        // Best-effort socket teardown
+      }
+    }
+  }
+}
+
+/**
+ * Rollback provider: Google Apps Script Web App delivery.
  */
 async function sendViaAppsScript(
   config: AppsScriptEmailProviderConfig,
@@ -142,8 +277,7 @@ async function sendViaAppsScript(
 }
 
 /**
- * Workers-native HTTP email delivery via Resend REST API (pure standard fetch).
- * Zero Node.js TCP/TLS socket dependencies — runs identically on Node.js and Cloudflare Workers.
+ * Rollback provider: Resend REST API delivery.
  */
 async function sendViaResend(
   config: ResendEmailProviderConfig,
@@ -183,9 +317,15 @@ async function sendViaResend(
     : { provider: "resend" };
 }
 
-async function dispatchEmail(message: EmailMessage): Promise<EmailSendResult> {
-  const config = getEmailProviderConfig();
+export async function dispatchEmail(
+  message: EmailMessage,
+  runtimeEnv?: RuntimeEnvRecord,
+  connectFn?: MailerConnectFn
+): Promise<EmailSendResult> {
+  const config = getEmailProviderConfig(runtimeEnv);
   switch (config.provider) {
+    case "gmail":
+      return sendViaGmail(config, message, connectFn);
     case "appsscript":
       return sendViaAppsScript(config, message);
     case "resend":
@@ -193,12 +333,12 @@ async function dispatchEmail(message: EmailMessage): Promise<EmailSendResult> {
   }
 }
 
-export async function sendOtpEmail(params: {
+export function buildOtpEmailContent(params: {
   to: string;
   fullName: string;
   otpCode: string;
   expiresMinutes: number;
-}): Promise<EmailSendResult> {
+}): EmailMessage {
   const safeName = escapeHtml(params.fullName);
   const safeCode = escapeHtml(params.otpCode);
 
@@ -231,14 +371,14 @@ export async function sendOtpEmail(params: {
   </body>
 </html>`;
 
-  return dispatchEmail({ to: params.to, subject, html, text });
+  return { to: params.to, subject, html, text };
 }
 
-export async function sendFoundingConfirmationEmail(params: {
+export function buildFoundingConfirmationEmailContent(params: {
   to: string;
   fullName: string;
   accessCode: string;
-}): Promise<EmailSendResult> {
+}): EmailMessage {
   const safeName = escapeHtml(params.fullName);
   const safeCode = escapeHtml(params.accessCode);
   const safeBenefits = FOUNDING_BENEFITS.map(
@@ -281,5 +421,28 @@ export async function sendFoundingConfirmationEmail(params: {
   </body>
 </html>`;
 
-  return dispatchEmail({ to: params.to, subject, html, text });
+  return { to: params.to, subject, html, text };
+}
+
+export async function sendOtpEmail(
+  params: {
+    to: string;
+    fullName: string;
+    otpCode: string;
+    expiresMinutes: number;
+  },
+  runtimeEnv?: RuntimeEnvRecord
+): Promise<EmailSendResult> {
+  return dispatchEmail(buildOtpEmailContent(params), runtimeEnv);
+}
+
+export async function sendFoundingConfirmationEmail(
+  params: {
+    to: string;
+    fullName: string;
+    accessCode: string;
+  },
+  runtimeEnv?: RuntimeEnvRecord
+): Promise<EmailSendResult> {
+  return dispatchEmail(buildFoundingConfirmationEmailContent(params), runtimeEnv);
 }

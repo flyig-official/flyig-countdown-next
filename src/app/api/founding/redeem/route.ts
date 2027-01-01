@@ -1,9 +1,8 @@
 import type { NextRequest } from "next/server";
-import {
-  RedeemCodeSchema,
-  normalizeEmail,
-} from "@/lib/founding/contracts";
-import { hashAccessCode } from "@/lib/server/crypto";
+import { RedeemCodeSchema } from "@/lib/founding/contracts";
+import { verifyAccountIdentityFromBearerToken } from "@/lib/server/auth";
+import { hashAccessCode, hashRateLimitKey } from "@/lib/server/crypto";
+import { getCloudflareRuntimeEnv } from "@/lib/server/d1";
 import { ConfigurationError, getCryptoSecrets } from "@/lib/server/env";
 import {
   apiError,
@@ -11,27 +10,22 @@ import {
   jsonNoStore,
   verifySameOrigin,
 } from "@/lib/server/http";
-import { checkAndRecordRateLimit } from "@/lib/server/rate-limit";
-import { getSupabaseAdminClient } from "@/lib/server/supabase";
+import { getFoundingStore } from "@/lib/server/storage";
 
 export const dynamic = "force-dynamic";
 
-interface RedeemRpcRow {
-  result_code: string;
-  registration_id: string | null;
-  redeemed_at: string | null;
-}
-
 /**
- * Future redemption endpoint.
+ * Founding Access redemption endpoint.
  * Enforces:
- *   1. Authenticated Supabase user Bearer token (verified server-side)
+ *   1. Authenticated, email-verified user Bearer token (via preserved auth provider)
  *   2. Exact verified email match between account and Founding Access Code
- *   3. Pre-zero server-verified eligibility (`deadline_eligible = true`)
- *   4. Atomic single-use redemption via unique constraint + row lock
+ *   3. Pre-zero server-verified eligibility (`deadline_eligible = 1`)
+ *   4. Atomic single-use redemption in D1 (or rollback store)
  */
 export async function POST(request: NextRequest) {
-  if (!verifySameOrigin(request)) {
+  const runtimeEnv = await getCloudflareRuntimeEnv();
+
+  if (!verifySameOrigin(request, runtimeEnv)) {
     return apiError(403, "FORBIDDEN_ORIGIN", "Cross-origin request rejected.");
   }
 
@@ -65,17 +59,16 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const secrets = getCryptoSecrets();
-    const supabase = getSupabaseAdminClient();
+    const secrets = getCryptoSecrets(runtimeEnv);
+    const store = await getFoundingStore(runtimeEnv);
     const clientIp = getClientIp(request);
 
-    // Verify caller identity strictly through Supabase Auth
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser(bearerToken);
-
-    if (userError || !user || !user.email || !user.email_confirmed_at) {
+    // Preserve verified account identity verification (D1 is not an auth provider)
+    const identity = await verifyAccountIdentityFromBearerToken(
+      bearerToken,
+      runtimeEnv
+    );
+    if (!identity) {
       return apiError(
         401,
         "ACCOUNT_NOT_VERIFIED",
@@ -83,12 +76,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const verifiedEmail = normalizeEmail(user.email);
-
-    const limit = await checkAndRecordRateLimit(supabase, {
+    const limit = await store.checkAndRecordRateLimit({
       scope: "redeem_ip",
-      key: clientIp,
-      secret: secrets.rateLimitHashSecret,
+      keyHash: hashRateLimitKey("redeem_ip", clientIp, secrets.rateLimitHashSecret),
       limit: 10,
       windowSeconds: 900,
     });
@@ -105,30 +95,16 @@ export async function POST(request: NextRequest) {
       secrets.accessCodeHashSecret
     );
 
-    const { data: rpcRows, error: rpcError } = await supabase.rpc(
-      "redeem_founding_code",
-      {
-        p_access_code_hash: codeHash,
-        p_verified_account_id: user.id,
-        p_verified_email_normalized: verifiedEmail,
-        p_metadata: parsed.data.metadata ?? {},
-      }
-    );
+    const result = await store.redeemFoundingCode({
+      accessCodeHash: codeHash,
+      verifiedAccountId: identity.accountId,
+      verifiedEmailNormalized: identity.emailNormalized,
+      ...(parsed.data.metadata !== undefined
+        ? { metadata: parsed.data.metadata }
+        : {}),
+    });
 
-    if (rpcError) {
-      console.error("[founding/redeem] rpc error:", rpcError.message);
-      return apiError(500, "DATABASE_ERROR", "Unable to redeem access code.");
-    }
-
-    const row = (Array.isArray(rpcRows) ? rpcRows[0] : rpcRows) as
-      | RedeemRpcRow
-      | undefined;
-
-    if (!row) {
-      return apiError(500, "DATABASE_ERROR", "Redemption returned no result.");
-    }
-
-    switch (row.result_code) {
+    switch (result.resultCode) {
       case "CODE_NOT_FOUND":
         return apiError(404, "CODE_NOT_FOUND", "Invalid Founding Access Code.");
       case "ACCOUNT_MISMATCH":
@@ -158,11 +134,9 @@ export async function POST(request: NextRequest) {
       case "REDEEMED":
         return jsonNoStore({
           ok: true,
-          registrationId: row.registration_id,
-          redeemedAt: row.redeemed_at,
+          registrationId: result.registrationId,
+          redeemedAt: result.redeemedAt,
         });
-      default:
-        return apiError(500, "REDEMPTION_FAILED", "Unable to redeem code.");
     }
   } catch (err) {
     if (err instanceof ConfigurationError) {

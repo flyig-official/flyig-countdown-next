@@ -1,0 +1,35 @@
+# -----------------------------------------------------------------------------
+# Flyig Founding Access — Cloudflare Workers Local Secrets (.dev.vars)
+# Copy to .dev.vars for local `wrangler dev` / OpenNext preview.
+# Production secrets MUST be set via `wrangler secret put <NAME>`.
+# NEVER commit .dev.vars or real secrets.
+# -----------------------------------------------------------------------------
+
+STORAGE_BACKEND=d1
+
+OTP_HASH_SECRET=
+ACCESS_CODE_HASH_SECRET=
+RESERVATION_COOKIE_SECRET=
+RATE_LIMIT_HASH_SECRET=
+
+EMAIL_PROVIDER=gmail
+GMAIL_USER=
+GMAIL_APP_PASSWORD=
+EMAIL_FROM=
+EMAIL_REPLY_TO=
+
+# Rollback providers (optional)
+APPS_SCRIPT_URL=
+APPS_SCRIPT_SECRET=
+RESEND_API_KEY=
+
+# Preserved verified account identity check for /api/founding/redeem
+# (and optional STORAGE_BACKEND=supabase rollback)
+SUPABASE_URL=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# Cloudflare Turnstile (optional)
+TURNSTILE_SECRET_KEY=
+TURNSTILE_ENABLED=false
+
+APP_ORIGIN=

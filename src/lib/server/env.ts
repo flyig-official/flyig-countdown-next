@@ -6,36 +6,61 @@ export class ConfigurationError extends Error {
   }
 }
 
-function readNonEmpty(name: string): string | undefined {
+export type RuntimeEnvRecord = Partial<Record<string, unknown>>;
+
+function readNonEmpty(name: string, runtimeEnv?: RuntimeEnvRecord): string | undefined {
+  const fromRuntime = runtimeEnv?.[name];
+  if (typeof fromRuntime === "string") {
+    const trimmed = fromRuntime.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+
   const raw = process.env[name];
   if (!raw) return undefined;
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export function getSupabaseConfig(): { url: string; serviceRoleKey: string } {
-  const url = readNonEmpty("SUPABASE_URL");
-  const serviceRoleKey = readNonEmpty("SUPABASE_SERVICE_ROLE_KEY");
+export type StorageBackend = "d1" | "supabase";
+
+export function getStorageBackend(runtimeEnv?: RuntimeEnvRecord): StorageBackend {
+  const raw = (readNonEmpty("STORAGE_BACKEND", runtimeEnv) ?? "d1").toLowerCase();
+  if (raw === "d1" || raw === "supabase") {
+    return raw;
+  }
+  throw new ConfigurationError(
+    `Unsupported STORAGE_BACKEND "${raw}". Expected "d1" or "supabase".`
+  );
+}
+
+export function getSupabaseConfig(
+  runtimeEnv?: RuntimeEnvRecord
+): { url: string; serviceRoleKey: string } {
+  const url = readNonEmpty("SUPABASE_URL", runtimeEnv);
+  const serviceRoleKey = readNonEmpty("SUPABASE_SERVICE_ROLE_KEY", runtimeEnv);
 
   if (!url || !serviceRoleKey) {
     throw new ConfigurationError(
-      "Registration storage is not configured. Please contact support."
+      "Account authentication / Supabase configuration is missing on the server."
     );
   }
 
   return { url, serviceRoleKey };
 }
 
-export function getCryptoSecrets(): {
+export function getCryptoSecrets(runtimeEnv?: RuntimeEnvRecord): {
   otpHashSecret: string;
   accessCodeHashSecret: string;
   reservationCookieSecret: string;
   rateLimitHashSecret: string;
 } {
-  const otpHashSecret = readNonEmpty("OTP_HASH_SECRET");
-  const accessCodeHashSecret = readNonEmpty("ACCESS_CODE_HASH_SECRET");
-  const reservationCookieSecret = readNonEmpty("RESERVATION_COOKIE_SECRET");
-  const rateLimitHashSecret = readNonEmpty("RATE_LIMIT_HASH_SECRET");
+  const otpHashSecret = readNonEmpty("OTP_HASH_SECRET", runtimeEnv);
+  const accessCodeHashSecret = readNonEmpty("ACCESS_CODE_HASH_SECRET", runtimeEnv);
+  const reservationCookieSecret = readNonEmpty(
+    "RESERVATION_COOKIE_SECRET",
+    runtimeEnv
+  );
+  const rateLimitHashSecret = readNonEmpty("RATE_LIMIT_HASH_SECRET", runtimeEnv);
 
   if (
     !otpHashSecret ||
@@ -56,8 +81,21 @@ export function getCryptoSecrets(): {
   };
 }
 
-export function getOptionalReservationCookieSecret(): string | undefined {
-  return readNonEmpty("RESERVATION_COOKIE_SECRET");
+export function getOptionalReservationCookieSecret(
+  runtimeEnv?: RuntimeEnvRecord
+): string | undefined {
+  return readNonEmpty("RESERVATION_COOKIE_SECRET", runtimeEnv);
+}
+
+export interface GmailEmailProviderConfig {
+  readonly provider: "gmail";
+  readonly host: "smtp.gmail.com";
+  readonly port: 465;
+  readonly secure: true;
+  readonly user: string;
+  readonly appPassword: string;
+  readonly from: string;
+  readonly replyTo?: string;
 }
 
 export interface ResendEmailProviderConfig {
@@ -76,17 +114,53 @@ export interface AppsScriptEmailProviderConfig {
 }
 
 export type EmailProviderConfig =
+  | GmailEmailProviderConfig
   | ResendEmailProviderConfig
   | AppsScriptEmailProviderConfig;
 
-export function getEmailProviderConfig(): EmailProviderConfig {
-  const provider = (readNonEmpty("EMAIL_PROVIDER") ?? "resend").toLowerCase();
-  const from = readNonEmpty("EMAIL_FROM");
-  const replyTo = readNonEmpty("EMAIL_REPLY_TO");
+export function getEmailProviderConfig(
+  runtimeEnv?: RuntimeEnvRecord
+): EmailProviderConfig {
+  const provider = (readNonEmpty("EMAIL_PROVIDER", runtimeEnv) ?? "gmail").toLowerCase();
+  const from = readNonEmpty("EMAIL_FROM", runtimeEnv);
+  const replyTo = readNonEmpty("EMAIL_REPLY_TO", runtimeEnv);
+
+  if (provider === "gmail") {
+    const user = readNonEmpty("GMAIL_USER", runtimeEnv);
+    const appPassword = readNonEmpty("GMAIL_APP_PASSWORD", runtimeEnv);
+
+    if (!user || !appPassword) {
+      throw new ConfigurationError(
+        "Email delivery service (Gmail SMTP) is not configured."
+      );
+    }
+
+    const effectiveFrom = from ?? `Flyig <${user}>`;
+    return replyTo
+      ? {
+          provider: "gmail",
+          host: "smtp.gmail.com",
+          port: 465,
+          secure: true,
+          user,
+          appPassword,
+          from: effectiveFrom,
+          replyTo,
+        }
+      : {
+          provider: "gmail",
+          host: "smtp.gmail.com",
+          port: 465,
+          secure: true,
+          user,
+          appPassword,
+          from: effectiveFrom,
+        };
+  }
 
   if (provider === "appsscript") {
-    const url = readNonEmpty("APPS_SCRIPT_URL");
-    const secret = readNonEmpty("APPS_SCRIPT_SECRET");
+    const url = readNonEmpty("APPS_SCRIPT_URL", runtimeEnv);
+    const secret = readNonEmpty("APPS_SCRIPT_SECRET", runtimeEnv);
 
     if (!url || !secret) {
       throw new ConfigurationError(
@@ -132,7 +206,7 @@ export function getEmailProviderConfig(): EmailProviderConfig {
       );
     }
 
-    const apiKey = readNonEmpty("RESEND_API_KEY");
+    const apiKey = readNonEmpty("RESEND_API_KEY", runtimeEnv);
     if (!apiKey) {
       throw new ConfigurationError(
         "Email delivery service (Resend) is not configured."
@@ -145,10 +219,38 @@ export function getEmailProviderConfig(): EmailProviderConfig {
   }
 
   throw new ConfigurationError(
-    `Unsupported EMAIL_PROVIDER "${provider}" for Cloudflare Workers. Use EMAIL_PROVIDER="appsscript" or "resend".`
+    `Unsupported EMAIL_PROVIDER "${provider}". Expected "gmail", "appsscript", or "resend".`
   );
 }
 
-export function getConfiguredAppOrigin(): string | undefined {
-  return readNonEmpty("APP_ORIGIN");
+export interface TurnstileConfig {
+  readonly enabled: boolean;
+  readonly secretKey?: string;
+}
+
+export function getTurnstileConfig(
+  runtimeEnv?: RuntimeEnvRecord
+): TurnstileConfig {
+  const secretKey = readNonEmpty("TURNSTILE_SECRET_KEY", runtimeEnv);
+  const enabledFlag =
+    (readNonEmpty("TURNSTILE_ENABLED", runtimeEnv) ?? "false").toLowerCase() ===
+    "true";
+
+  if (enabledFlag && !secretKey) {
+    throw new ConfigurationError(
+      "Turnstile is enabled but TURNSTILE_SECRET_KEY is not configured."
+    );
+  }
+
+  if (secretKey) {
+    return { enabled: true, secretKey };
+  }
+
+  return { enabled: false };
+}
+
+export function getConfiguredAppOrigin(
+  runtimeEnv?: RuntimeEnvRecord
+): string | undefined {
+  return readNonEmpty("APP_ORIGIN", runtimeEnv);
 }

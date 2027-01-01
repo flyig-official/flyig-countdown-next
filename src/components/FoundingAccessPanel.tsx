@@ -27,6 +27,25 @@ import {
   type VerifyOtpSuccessResponse,
 } from "@/lib/founding/contracts";
 
+const TURNSTILE_SITE_KEY =
+  process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
+
+interface TurnstileApi {
+  render: (
+    container: HTMLElement,
+    options: {
+      sitekey: string;
+      size?: "invisible" | "normal" | "compact";
+      callback?: (token: string) => void;
+      "error-callback"?: () => void;
+      "expired-callback"?: () => void;
+    }
+  ) => string;
+  execute: (widgetId?: string) => void;
+  reset: (widgetId?: string) => void;
+  remove: (widgetId?: string) => void;
+}
+
 type FlowStep = "name" | "email" | "otp" | "confirmed";
 
 interface FoundingAccessPanelProps {
@@ -60,6 +79,11 @@ export function FoundingAccessPanel({
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const introDelayRef = useRef(introDelayMs);
   introDelayRef.current = introDelayMs;
+  const turnstileHostRef = useRef<HTMLDivElement>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+  const turnstileResolverRef = useRef<((token: string | undefined) => void) | null>(
+    null
+  );
 
   const [step, setStep] = useState<FlowStep>("name");
   const [fullName, setFullName] = useState("");
@@ -78,6 +102,99 @@ export function FoundingAccessPanel({
     VerifyOtpSuccessResponse["member"] | null
   >(null);
   const [copied, setCopied] = useState(false);
+
+  // Optional invisible Cloudflare Turnstile setup (only loads when site key is configured)
+  useEffect(() => {
+    if (!isOpen || !TURNSTILE_SITE_KEY) return;
+    let cancelled = false;
+
+    const mountWidget = () => {
+      if (cancelled || !turnstileHostRef.current || turnstileWidgetIdRef.current) {
+        return;
+      }
+      const api = (window as unknown as { turnstile?: TurnstileApi }).turnstile;
+      if (!api) return;
+
+      turnstileWidgetIdRef.current = api.render(turnstileHostRef.current, {
+        sitekey: TURNSTILE_SITE_KEY,
+        size: "invisible",
+        callback: (token: string) => {
+          const resolve = turnstileResolverRef.current;
+          turnstileResolverRef.current = null;
+          resolve?.(token);
+        },
+        "error-callback": () => {
+          const resolve = turnstileResolverRef.current;
+          turnstileResolverRef.current = null;
+          resolve?.(undefined);
+        },
+        "expired-callback": () => {
+          const resolve = turnstileResolverRef.current;
+          turnstileResolverRef.current = null;
+          resolve?.(undefined);
+        },
+      });
+    };
+
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[data-flyig-turnstile="true"]'
+    );
+    if ((window as unknown as { turnstile?: TurnstileApi }).turnstile) {
+      mountWidget();
+    } else if (!existingScript) {
+      const script = document.createElement("script");
+      script.src =
+        "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.defer = true;
+      script.dataset.flyigTurnstile = "true";
+      script.addEventListener("load", mountWidget);
+      document.head.appendChild(script);
+    } else {
+      existingScript.addEventListener("load", mountWidget);
+    }
+
+    return () => {
+      cancelled = true;
+      const api = (window as unknown as { turnstile?: TurnstileApi }).turnstile;
+      if (api && turnstileWidgetIdRef.current) {
+        api.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+      turnstileResolverRef.current = null;
+    };
+  }, [isOpen]);
+
+  const acquireTurnstileToken = useCallback(async (): Promise<string | undefined> => {
+    if (!TURNSTILE_SITE_KEY) return undefined;
+    const api = (window as unknown as { turnstile?: TurnstileApi }).turnstile;
+    const widgetId = turnstileWidgetIdRef.current;
+    if (!api || !widgetId) return undefined;
+
+    return new Promise<string | undefined>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (turnstileResolverRef.current === finish) {
+          turnstileResolverRef.current = null;
+        }
+        resolve(undefined);
+      }, 6_000);
+
+      const finish = (token: string | undefined) => {
+        window.clearTimeout(timer);
+        resolve(token);
+      };
+
+      turnstileResolverRef.current = finish;
+      try {
+        api.reset(widgetId);
+        api.execute(widgetId);
+      } catch {
+        window.clearTimeout(timer);
+        turnstileResolverRef.current = null;
+        resolve(undefined);
+      }
+    });
+  }, []);
 
   // Live 1s timer only while on OTP step
   useEffect(() => {
@@ -221,12 +338,14 @@ export function FoundingAccessPanel({
 
       setSubmitting(true);
       try {
+        const turnstileToken = await acquireTurnstileToken();
         const res = await fetch("/api/founding/request-otp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fullName: fullName.trim(),
             email: cleanEmail,
+            ...(turnstileToken ? { turnstileToken } : {}),
           }),
         });
 
@@ -274,7 +393,7 @@ export function FoundingAccessPanel({
         setSubmitting(false);
       }
     },
-    [animateToStep, email, fullName]
+    [acquireTurnstileToken, animateToStep, email, fullName]
   );
 
   const handleEmailSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -391,6 +510,9 @@ export function FoundingAccessPanel({
       className="relative w-full max-w-[440px] px-2 text-[#05070a]"
     >
         <div ref={stageRef}>
+          {TURNSTILE_SITE_KEY && (
+            <div ref={turnstileHostRef} className="sr-only" aria-hidden="true" />
+          )}
           {step === "name" && (
             <form onSubmit={handleNameSubmit} noValidate className="space-y-5">
               <p className="text-[clamp(1.6rem,2.6vw,2.2rem)] font-medium leading-[1.15] tracking-[-0.025em] text-[#05070a]">

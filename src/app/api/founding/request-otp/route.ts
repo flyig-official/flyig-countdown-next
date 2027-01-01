@@ -7,7 +7,12 @@ import {
   RequestOtpSchema,
   type RequestOtpSuccessResponse,
 } from "@/lib/founding/contracts";
-import { generateOtpCode, hashOtp } from "@/lib/server/crypto";
+import {
+  generateOtpCode,
+  hashOtp,
+  hashRateLimitKey,
+} from "@/lib/server/crypto";
+import { getCloudflareRuntimeEnv } from "@/lib/server/d1";
 import { sendOtpEmail } from "@/lib/server/email";
 import {
   ConfigurationError,
@@ -20,13 +25,15 @@ import {
   jsonNoStore,
   verifySameOrigin,
 } from "@/lib/server/http";
-import { checkAndRecordRateLimit } from "@/lib/server/rate-limit";
-import { getSupabaseAdminClient } from "@/lib/server/supabase";
+import { getFoundingStore } from "@/lib/server/storage";
+import { verifyTurnstileIfConfigured } from "@/lib/server/turnstile";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  if (!verifySameOrigin(request)) {
+  const runtimeEnv = await getCloudflareRuntimeEnv();
+
+  if (!verifySameOrigin(request, runtimeEnv)) {
     return apiError(403, "FORBIDDEN_ORIGIN", "Cross-origin request rejected.");
   }
 
@@ -63,23 +70,32 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { fullName, email, occupation, phone } = parsed.data;
+  const { fullName, email, occupation, phone, turnstileToken } = parsed.data;
 
   try {
-    // Fail closed immediately if backend/secrets/email delivery are unconfigured.
+    // Fail closed immediately if secrets, email delivery, or storage are unconfigured.
     // Never simulate OTP delivery or store unsendable pending challenges.
-    const secrets = getCryptoSecrets();
-    getEmailProviderConfig();
-    const supabase = getSupabaseAdminClient();
+    const secrets = getCryptoSecrets(runtimeEnv);
+    getEmailProviderConfig(runtimeEnv);
+    const store = await getFoundingStore(runtimeEnv);
     const clientIp = getClientIp(request);
 
+    // Optional Cloudflare Turnstile verification (active when TURNSTILE_SECRET_KEY is configured)
+    const turnstile = await verifyTurnstileIfConfigured({
+      token: turnstileToken,
+      remoteIp: clientIp,
+      runtimeEnv,
+    });
+    if (!turnstile.verified) {
+      return apiError(403, "TURNSTILE_FAILED", turnstile.message);
+    }
+
     // DB-backed sliding-window rate limits (per IP and per email)
-    const ipLimit = await checkAndRecordRateLimit(supabase, {
+    const ipLimit = await store.checkAndRecordRateLimit({
       scope: "otp_request_ip",
-      key: clientIp,
-      secret: secrets.rateLimitHashSecret,
+      keyHash: hashRateLimitKey("otp_request_ip", clientIp, secrets.rateLimitHashSecret),
       limit: 12,
-      windowSeconds: 900, // 15 minutes
+      windowSeconds: 900,
     });
     if (!ipLimit.allowed) {
       return apiError(
@@ -90,12 +106,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const emailLimit = await checkAndRecordRateLimit(supabase, {
+    const emailLimit = await store.checkAndRecordRateLimit({
       scope: "otp_request_email",
-      key: email,
-      secret: secrets.rateLimitHashSecret,
+      keyHash: hashRateLimitKey("otp_request_email", email, secrets.rateLimitHashSecret),
       limit: 5,
-      windowSeconds: 900, // 15 minutes
+      windowSeconds: 900,
     });
     if (!emailLimit.allowed) {
       return apiError(
@@ -107,21 +122,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Duplicate registration prevention for already-verified emails
-    const { data: existing, error: existingError } = await supabase
-      .from("founding_registrations")
-      .select("id, status")
-      .eq("email_normalized", email)
-      .maybeSingle();
-
-    if (existingError) {
-      console.error("[founding/request-otp] lookup error:", existingError.message);
-      return apiError(
-        500,
-        "DATABASE_ERROR",
-        "Unable to verify registration status right now."
-      );
-    }
-
+    const existing = await store.findRegistrationByEmail(email);
     if (existing && (existing.status === "verified" || existing.status === "redeemed")) {
       return apiError(
         409,
@@ -131,30 +132,9 @@ export async function POST(request: NextRequest) {
     }
 
     // Enforce server-side 60s resend cooldown before issuing a new challenge
-    const { data: lastChallenge, error: lastChallengeError } = await supabase
-      .from("otp_challenges")
-      .select("created_at")
-      .eq("email_normalized", email)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (lastChallengeError) {
-      console.error(
-        "[founding/request-otp] cooldown check error:",
-        lastChallengeError.message
-      );
-      return apiError(
-        500,
-        "DATABASE_ERROR",
-        "Unable to check verification cooldown right now."
-      );
-    }
-
-    if (lastChallenge?.created_at) {
-      const elapsedSeconds = Math.floor(
-        (Date.now() - new Date(lastChallenge.created_at).getTime()) / 1000
-      );
+    const lastCreatedMs = await store.getLatestChallengeCreatedAtMs(email);
+    if (lastCreatedMs !== null) {
+      const elapsedSeconds = Math.floor((Date.now() - lastCreatedMs) / 1000);
       if (elapsedSeconds < OTP_RESEND_COOLDOWN_SECONDS) {
         const remaining = OTP_RESEND_COOLDOWN_SECONDS - elapsedSeconds;
         return apiError(
@@ -166,110 +146,45 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Create or update pending registration safely
-    let registrationId: string;
-    if (existing) {
-      const { error: updateError } = await supabase
-        .from("founding_registrations")
-        .update({
-          full_name: fullName,
-          email_display: email,
-          occupation: occupation ?? null,
-          phone: phone ?? null,
-        })
-        .eq("id", existing.id)
-        .eq("status", "pending");
-
-      if (updateError) {
-        console.error("[founding/request-otp] update error:", updateError.message);
-        return apiError(
-          500,
-          "DATABASE_ERROR",
-          "Could not update your pending registration."
-        );
-      }
-      registrationId = existing.id;
-    } else {
-      const { data: inserted, error: insertError } = await supabase
-        .from("founding_registrations")
-        .insert({
-          email_normalized: email,
-          email_display: email,
-          full_name: fullName,
-          occupation: occupation ?? null,
-          phone: phone ?? null,
-          status: "pending",
-        })
-        .select("id")
-        .single();
-
-      if (insertError || !inserted) {
-        console.error("[founding/request-otp] insert error:", insertError?.message);
-        return apiError(
-          500,
-          "DATABASE_ERROR",
-          "Could not start your registration right now."
-        );
-      }
-      registrationId = inserted.id;
-    }
-
-    // Invalidate any prior unconsumed OTP challenges for this registration
-    await supabase
-      .from("otp_challenges")
-      .update({ consumed_at: new Date().toISOString() })
-      .eq("registration_id", registrationId)
-      .is("consumed_at", null);
-
     // Issue fresh CSPRNG 6-digit OTP (only HMAC hash stored in DB)
+    const nowMs = Date.now();
     const otpCode = generateOtpCode();
     const otpHash = hashOtp(email, otpCode, secrets.otpHashSecret);
     const ipHash = hashOtp("ip", clientIp, secrets.rateLimitHashSecret);
-    const expiresAtIso = new Date(Date.now() + OTP_TTL_SECONDS * 1000).toISOString();
+    const expiresAtMs = nowMs + OTP_TTL_SECONDS * 1000;
 
-    const { data: challenge, error: challengeError } = await supabase
-      .from("otp_challenges")
-      .insert({
-        registration_id: registrationId,
-        email_normalized: email,
-        code_hash: otpHash,
-        expires_at: expiresAtIso,
-        max_attempts: OTP_MAX_ATTEMPTS,
-        requested_ip_hash: ipHash,
-      })
-      .select("id")
-      .single();
-
-    if (challengeError || !challenge) {
-      console.error(
-        "[founding/request-otp] challenge insert error:",
-        challengeError?.message
-      );
-      return apiError(
-        500,
-        "DATABASE_ERROR",
-        "Could not create verification challenge."
-      );
-    }
+    const { challengeId } = await store.upsertPendingRegistrationAndCreateOtp({
+      existingRegistrationId: existing ? existing.id : null,
+      emailNormalized: email,
+      emailDisplay: email,
+      fullName,
+      occupation: occupation ?? null,
+      phone: phone ?? null,
+      otpHash,
+      expiresAtMs,
+      maxAttempts: OTP_MAX_ATTEMPTS,
+      requestedIpHash: ipHash,
+      nowMs,
+    });
 
     // Real email delivery — never simulated
     try {
-      await sendOtpEmail({
-        to: email,
-        fullName,
-        otpCode,
-        expiresMinutes: Math.floor(OTP_TTL_SECONDS / 60),
-      });
+      await sendOtpEmail(
+        {
+          to: email,
+          fullName,
+          otpCode,
+          expiresMinutes: Math.floor(OTP_TTL_SECONDS / 60),
+        },
+        runtimeEnv
+      );
     } catch (emailErr) {
       console.error(
         "[founding/request-otp] email delivery failed:",
         emailErr instanceof Error ? emailErr.message : "unknown error"
       );
       // Consume undelivered OTP immediately so no orphaned valid challenge remains
-      await supabase
-        .from("otp_challenges")
-        .update({ consumed_at: new Date().toISOString() })
-        .eq("id", challenge.id);
+      await store.consumeOtpChallenge(challengeId);
 
       return apiError(
         502,
