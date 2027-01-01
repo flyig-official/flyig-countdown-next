@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "flyig-countdown-next",
+  "name": "flyig",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -8,8 +8,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "flyig-founding-db",
-      "database_id": "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID",
+      "database_name": "flyig-db",
+      "database_id": "REPLACE_WITH_EXISTING_FLYIG_DB_ID",
       "migrations_dir": "d1/migrations"
     }
   ],

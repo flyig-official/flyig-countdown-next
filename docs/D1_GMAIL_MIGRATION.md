@@ -19,19 +19,19 @@ Required Cloudflare Worker secrets (set via `wrangler secret put <NAME>`):
 - `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY` — preserved for `/api/founding/redeem` verified account identity checks and optional `STORAGE_BACKEND=supabase` rollback
 - `TURNSTILE_SECRET_KEY` & `TURNSTILE_ENABLED` — optional Cloudflare Turnstile enforcement
 
-## 2. Create & Bind D1 Database
+## 2. Bind Existing D1 Database (`flyig-db`) & Existing Worker (`flyig`)
+
+> Do **not** run `wrangler d1 create` — `flyig` and `flyig-db` already exist in Cloudflare.
 
 ```powershell
-# 1. Verify active Cloudflare account & existing Workers
+# 1. Verify active Cloudflare account, existing Worker, and existing D1 database ID
 pnpm exec wrangler whoami
-pnpm exec wrangler deployments list --name flyig-countdown-next
+pnpm exec wrangler deployments list --name flyig
+pnpm exec wrangler d1 list
 
-# 2. Create the production D1 database
-pnpm exec wrangler d1 create flyig-founding-db
+# 2. Copy the existing database_id for "flyig-db" into wrangler.jsonc under d1_databases[0].database_id
 
-# 3. Copy the returned database_id into wrangler.jsonc under d1_databases[0].database_id
-
-# 4. Apply D1 migrations locally and remotely
+# 3. Apply D1 migrations locally and remotely
 pnpm exec wrangler d1 migrations apply DB --local
 pnpm exec wrangler d1 migrations apply DB --remote
 ```

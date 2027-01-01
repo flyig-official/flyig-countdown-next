@@ -9,7 +9,7 @@
  *   $env:SUPABASE_URL="https://xxx.supabase.co"
  *   $env:SUPABASE_SERVICE_ROLE_KEY="..."
  *   node scripts/export-supabase-to-d1.mjs > d1-seed-from-supabase.sql
- *   pnpm exec wrangler d1 execute flyig-founding-db --remote --file=d1-seed-from-supabase.sql
+ *   pnpm exec wrangler d1 execute flyig-db --remote --file=d1-seed-from-supabase.sql
  */
 
 import { createClient } from "@supabase/supabase-js";
