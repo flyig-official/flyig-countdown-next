@@ -1,10 +1,10 @@
 /**
  * Pure countdown timing & formatting utilities.
- * Target: January 2, 2027, 6:00:00 AM IST (UTC+05:30) -> 2027-01-02T00:30:00.000Z
+ * Target: January 3, 2027, 12:00:00 AM IST (UTC+05:30) -> 2027-01-02T18:30:00.000Z
  */
 
-export const TARGET_ISO_IST = "2027-01-02T06:00:00+05:30";
-export const TARGET_TIMESTAMP_MS = Date.UTC(2027, 0, 2, 0, 30, 0);
+export const TARGET_ISO_IST = "2027-01-03T00:00:00+05:30";
+export const TARGET_TIMESTAMP_MS = Date.UTC(2027, 0, 2, 18, 30, 0);
 
 export interface ExtrusionSlice {
   readonly z: number;
@@ -66,9 +66,9 @@ export function getDepthScale(viewportWidth: number): number {
 
 export function getAriaCountdownLabel(formatted: string): string {
   if (formatted === "00:00:00") {
-    return "January 2, 2027, 6:00 AM IST reached";
+    return "January 3, 2027, 12:00 AM IST reached";
   }
-  return `${formatted} remaining until January 2, 2027, 6:00 AM IST`;
+  return `${formatted} remaining until January 3, 2027, 12:00 AM IST`;
 }
 
 export function getNextTickDelayMs(remainingMs: number): number {
