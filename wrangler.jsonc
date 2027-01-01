@@ -9,7 +9,7 @@
     {
       "binding": "DB",
       "database_name": "flyig-db",
-      "database_id": "REPLACE_WITH_EXISTING_FLYIG_DB_ID",
+      "database_id": "0e85a18d-dfc0-49a0-88ba-8572c35d48d3",
       "migrations_dir": "d1/migrations"
     }
   ],
