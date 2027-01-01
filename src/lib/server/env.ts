@@ -10,6 +10,8 @@ export class ConfigurationError extends Error {
 
 export type RuntimeEnvRecord = Partial<Record<string, unknown>>;
 
+const MIN_SECRET_LENGTH = 32;
+
 export async function getCloudflareRuntimeEnv(): Promise<
   RuntimeEnvRecord | undefined
 > {
@@ -37,6 +39,17 @@ function readNonEmpty(
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+export function isProductionRuntime(runtimeEnv?: RuntimeEnvRecord): boolean {
+  const explicit = readNonEmpty("ENVIRONMENT", runtimeEnv)?.toLowerCase();
+  if (explicit === "development" || explicit === "test") {
+    return false;
+  }
+  if (explicit === "production") {
+    return true;
+  }
+  return process.env.NODE_ENV === "production";
+}
+
 export interface PythonBackendConfig {
   readonly baseUrl: string;
   readonly apiKey?: string;
@@ -60,20 +73,42 @@ export function getPythonBackendConfig(
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new ConfigurationError(
-      "PYTHON_BACKEND_URL must use http or https."
-    );
+    throw new ConfigurationError("PYTHON_BACKEND_URL must use http or https.");
+  }
+
+  const apiKey = readNonEmpty("PYTHON_API_KEY", runtimeEnv);
+  if (isProductionRuntime(runtimeEnv)) {
+    if (!apiKey || apiKey.length < MIN_SECRET_LENGTH) {
+      throw new ConfigurationError(
+        "PYTHON_API_KEY must be configured (32+ characters) in production."
+      );
+    }
   }
 
   const baseUrl = rawUrl.replace(/\/+$/, "");
-  const apiKey = readNonEmpty("PYTHON_API_KEY", runtimeEnv);
   return apiKey ? { baseUrl, apiKey } : { baseUrl };
+}
+
+export function getReservationCookieSecret(
+  runtimeEnv?: RuntimeEnvRecord
+): string {
+  const secret = readNonEmpty("RESERVATION_COOKIE_SECRET", runtimeEnv);
+  if (!secret || secret.length < MIN_SECRET_LENGTH) {
+    throw new ConfigurationError(
+      "RESERVATION_COOKIE_SECRET must be configured (32+ characters)."
+    );
+  }
+  return secret;
 }
 
 export function getOptionalReservationCookieSecret(
   runtimeEnv?: RuntimeEnvRecord
 ): string | undefined {
-  return readNonEmpty("RESERVATION_COOKIE_SECRET", runtimeEnv);
+  const secret = readNonEmpty("RESERVATION_COOKIE_SECRET", runtimeEnv);
+  if (!secret || secret.length < MIN_SECRET_LENGTH) {
+    return undefined;
+  }
+  return secret;
 }
 
 export function getConfiguredAppOrigin(

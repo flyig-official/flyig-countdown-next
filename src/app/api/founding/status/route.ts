@@ -20,9 +20,9 @@ export async function GET(request: NextRequest) {
   const runtimeEnv = await getCloudflareRuntimeEnv();
   const cookieSecret = getOptionalReservationCookieSecret(runtimeEnv);
   const rawCookie = request.cookies.get(RESERVATION_COOKIE_NAME)?.value;
-  const isReserved = cookieSecret
-    ? verifyReservationCookie(rawCookie, cookieSecret) !== null
-    : rawCookie === "reserved";
+  const isReserved =
+    cookieSecret !== undefined &&
+    verifyReservationCookie(rawCookie, cookieSecret) !== null;
 
   return jsonNoStore<FoundingStatusResponse>({
     isOpen,

@@ -43,18 +43,45 @@ after(() => {
   fs.rmSync(CACHE_DIR, { recursive: true, force: true });
 });
 
-test("Python backend config rejects missing or non-http URLs and trims trailing slashes", () => {
+test("Python backend & reservation cookie enforce strong 32+ char secrets in production", () => {
   assert.throws(() => mod.getPythonBackendConfig({}), /PYTHON_BACKEND_URL/);
   assert.throws(
     () => mod.getPythonBackendConfig({ PYTHON_BACKEND_URL: "ftp://bad.example" }),
     /http or https/
   );
+  assert.throws(
+    () =>
+      mod.getPythonBackendConfig({
+        ENVIRONMENT: "production",
+        PYTHON_BACKEND_URL: "https://api.flyig.example",
+        PYTHON_API_KEY: "too-short",
+      }),
+    /PYTHON_API_KEY/
+  );
+  assert.throws(
+    () =>
+      mod.getReservationCookieSecret({
+        ENVIRONMENT: "production",
+        RESERVATION_COOKIE_SECRET: "weak",
+      }),
+    /RESERVATION_COOKIE_SECRET/
+  );
+
+  const strongKey = "k".repeat(32);
   const cfg = mod.getPythonBackendConfig({
+    ENVIRONMENT: "production",
     PYTHON_BACKEND_URL: "https://api.flyig.example///",
-    PYTHON_API_KEY: "secret-123",
+    PYTHON_API_KEY: strongKey,
   });
   assert.equal(cfg.baseUrl, "https://api.flyig.example");
-  assert.equal(cfg.apiKey, "secret-123");
+  assert.equal(cfg.apiKey, strongKey);
+  assert.equal(
+    mod.getReservationCookieSecret({
+      ENVIRONMENT: "production",
+      RESERVATION_COOKIE_SECRET: "s".repeat(32),
+    }),
+    "s".repeat(32)
+  );
 });
 
 test("callPythonBackend forwards X-API-Key and preserves upstream success & error JSON", async () => {
@@ -79,17 +106,25 @@ test("callPythonBackend forwards X-API-Key and preserves upstream success & erro
     const okRes = await mod.callPythonBackend(
       "/otp/request",
       { fullName: "Aarav", email: "user@example.com" },
-      { PYTHON_BACKEND_URL: "https://py.flyig.test", PYTHON_API_KEY: "my-key" }
+      {
+        ENVIRONMENT: "production",
+        PYTHON_BACKEND_URL: "https://py.flyig.test",
+        PYTHON_API_KEY: "m".repeat(32),
+      }
     );
     assert.equal(seenUrl, "https://py.flyig.test/otp/request");
-    assert.equal(seenKey, "my-key");
+    assert.equal(seenKey, "m".repeat(32));
     assert.equal(okRes.ok, true);
     assert.equal(okRes.data.expiresInSeconds, 600);
 
     globalThis.fetch = async () =>
       new Response(
         JSON.stringify({
-          error: { code: "RESEND_COOLDOWN", message: "Wait 45s", details: { retryAfterSeconds: 45 } },
+          error: {
+            code: "RESEND_COOLDOWN",
+            message: "Wait 45s",
+            details: { retryAfterSeconds: 45 },
+          },
         }),
         { status: 429, headers: { "Content-Type": "application/json" } }
       );
@@ -97,7 +132,10 @@ test("callPythonBackend forwards X-API-Key and preserves upstream success & erro
     const errRes = await mod.callPythonBackend(
       "/otp/request",
       { fullName: "Aarav", email: "user@example.com" },
-      { PYTHON_BACKEND_URL: "https://py.flyig.test" }
+      {
+        ENVIRONMENT: "development",
+        PYTHON_BACKEND_URL: "https://py.flyig.test",
+      }
     );
     assert.equal(errRes.ok, false);
     assert.equal(errRes.response.status, 429);

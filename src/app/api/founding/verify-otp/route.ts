@@ -9,8 +9,11 @@ import {
   signReservationCookie,
 } from "@/lib/server/crypto";
 import {
+  ConfigurationError,
   getCloudflareRuntimeEnv,
   getOptionalReservationCookieSecret,
+  getReservationCookieSecret,
+  isProductionRuntime,
 } from "@/lib/server/env";
 import {
   apiError,
@@ -39,6 +42,18 @@ export async function POST(request: NextRequest) {
       "DEADLINE_PASSED",
       "The Founding Access window closed when the countdown reached zero."
     );
+  }
+
+  let cookieSecret: string | undefined;
+  try {
+    cookieSecret = isProductionRuntime(runtimeEnv)
+      ? getReservationCookieSecret(runtimeEnv)
+      : getOptionalReservationCookieSecret(runtimeEnv);
+  } catch (err) {
+    if (err instanceof ConfigurationError) {
+      return apiError(503, err.code, err.message);
+    }
+    return apiError(500, "INTERNAL_ERROR", "Server configuration error.");
   }
 
   let rawBody: unknown;
@@ -77,19 +92,17 @@ export async function POST(request: NextRequest) {
   };
   const response = jsonNoStore<VerifyOtpSuccessResponse>(payload, result.status);
 
-  const cookieSecret = getOptionalReservationCookieSecret(runtimeEnv);
-  const registrationId = result.data.registrationId ?? parsed.data.email;
-  const cookieValue = cookieSecret
-    ? signReservationCookie(registrationId, cookieSecret)
-    : "reserved";
-
-  response.cookies.set(RESERVATION_COOKIE_NAME, cookieValue, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-  });
+  if (cookieSecret) {
+    const registrationId = result.data.registrationId ?? parsed.data.email;
+    const cookieValue = signReservationCookie(registrationId, cookieSecret);
+    response.cookies.set(RESERVATION_COOKIE_NAME, cookieValue, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isProductionRuntime(runtimeEnv),
+      path: "/",
+      maxAge: 60 * 60 * 24 * 365,
+    });
+  }
 
   return response;
 }

@@ -3,6 +3,7 @@
 # Copy to .dev.vars for local Cloudflare preview. NEVER commit .dev.vars.
 # -----------------------------------------------------------------------------
 
+ENVIRONMENT=development
 PYTHON_BACKEND_URL=
 PYTHON_API_KEY=
 RESERVATION_COOKIE_SECRET=
