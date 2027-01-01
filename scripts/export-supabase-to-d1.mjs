@@ -43,10 +43,18 @@ const supabase = createClient(url, key, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const { data: registrations, error: regError } = await supabase
+const includePending = process.argv.includes("--include-pending");
+
+let regQuery = supabase
   .from("founding_registrations")
   .select("*")
   .order("created_at", { ascending: true });
+
+if (!includePending) {
+  regQuery = regQuery.in("status", ["verified", "redeemed"]);
+}
+
+const { data: registrations, error: regError } = await regQuery;
 
 if (regError) {
   console.error("Failed to read founding_registrations:", regError.message);

@@ -24,7 +24,7 @@ function readNonEmpty(name: string, runtimeEnv?: RuntimeEnvRecord): string | und
 export type StorageBackend = "d1" | "supabase";
 
 export function getStorageBackend(runtimeEnv?: RuntimeEnvRecord): StorageBackend {
-  const raw = (readNonEmpty("STORAGE_BACKEND", runtimeEnv) ?? "d1").toLowerCase();
+  const raw = (readNonEmpty("STORAGE_BACKEND", runtimeEnv) ?? "supabase").toLowerCase();
   if (raw === "d1" || raw === "supabase") {
     return raw;
   }

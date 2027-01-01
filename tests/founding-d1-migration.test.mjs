@@ -494,4 +494,9 @@ test("[MOCKED SMTP] Gmail worker-mailer port 465 TLS, HTML/text, error handling 
     runtimeEnv: { TURNSTILE_SECRET_KEY: "test-secret" },
   });
   assert.equal(enabledMissingToken.verified, false);
+
+  // 6. Storage backend defaults safely to supabase until explicitly switched to d1
+  assert.equal(mod.getStorageBackend({}), "supabase");
+  assert.equal(mod.getStorageBackend({ STORAGE_BACKEND: "d1" }), "d1");
+  assert.equal(mod.getStorageBackend({ STORAGE_BACKEND: "supabase" }), "supabase");
 });

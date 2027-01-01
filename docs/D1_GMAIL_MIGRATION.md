@@ -15,7 +15,7 @@ Required Cloudflare Worker secrets (set via `wrangler secret put <NAME>`):
 - `GMAIL_APP_PASSWORD` — 16-character Google App Password (never stored in repo)
 - `EMAIL_FROM` — e.g. `"Flyig <your-address@gmail.com>"` (optional; defaults to `Flyig <$GMAIL_USER>`)
 - `EMAIL_REPLY_TO` — optional Reply-To address
-- `STORAGE_BACKEND` — `"d1"` (default) or `"supabase"` (rollback)
+- `STORAGE_BACKEND` — `"supabase"` by default when unset (preserving existing Supabase storage during deployment) or `"d1"` once ready to cut over to Cloudflare D1
 - `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY` — preserved for `/api/founding/redeem` verified account identity checks and optional `STORAGE_BACKEND=supabase` rollback
 - `TURNSTILE_SECRET_KEY` & `TURNSTILE_ENABLED` — optional Cloudflare Turnstile enforcement
 
@@ -23,22 +23,19 @@ Required Cloudflare Worker secrets (set via `wrangler secret put <NAME>`):
 
 > Do **not** run `wrangler d1 create` — `flyig` and `flyig-db` already exist in Cloudflare.
 
+`wrangler.jsonc` targets Worker `flyig`, D1 database `flyig-db` (`database_id: 0e85a18d-dfc0-49a0-88ba-8572c35d48d3`), binding `DB`, with `keep_vars: true` so existing dashboard secrets/variables remain intact.
+
 ```powershell
-# 1. Verify active Cloudflare account, existing Worker, and existing D1 database ID
-pnpm exec wrangler whoami
-pnpm exec wrangler deployments list --name flyig
-pnpm exec wrangler d1 list
-
-# 2. Copy the existing database_id for "flyig-db" into wrangler.jsonc under d1_databases[0].database_id
-
-# 3. Apply D1 migrations locally and remotely
+# Apply D1 migrations locally and remotely
 pnpm exec wrangler d1 migrations apply DB --local
 pnpm exec wrangler d1 migrations apply DB --remote
 ```
 
-## 3. Migrate Existing Verified Registrations (Zero Supabase Deletion)
+## 3. Fresh D1 Registration Flow (Zero Pending Import, Preserve Supabase)
 
-Supabase tables remain completely untouched. Export existing registrations and redemptions read-only into an idempotent SQL seed file and apply it to D1:
+When starting D1 fresh with zero verified Supabase registrations, **do not import pending registrations**. Existing Supabase data remains untouched and preserved.
+
+If verified/redeemed records ever need backfilling read-only (pending rows are excluded by default):
 
 ```powershell
 $env:SUPABASE_URL="https://your-project.supabase.co"
@@ -46,8 +43,8 @@ $env:SUPABASE_SERVICE_ROLE_KEY="your-service-role-key"
 node scripts/export-supabase-to-d1.mjs > d1-seed-from-supabase.sql
 
 # Inspect row counts before applying
-pnpm exec wrangler d1 execute DB --remote --file=d1-seed-from-supabase.sql
-pnpm exec wrangler d1 execute DB --remote --command="SELECT status, COUNT(*) AS total FROM founding_registrations GROUP BY status;"
+pnpm exec wrangler d1 execute flyig-db --remote --file=d1-seed-from-supabase.sql
+pnpm exec wrangler d1 execute flyig-db --remote --command="SELECT status, COUNT(*) AS total FROM founding_registrations GROUP BY status;"
 Remove-Item d1-seed-from-supabase.sql
 ```
 
