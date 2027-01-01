@@ -602,7 +602,7 @@ export function Countdown3D() {
           className="timer-layer-metrics timer-front-face relative col-start-1 row-start-1 inline-flex items-center justify-center"
           role="timer"
           aria-live="off"
-          aria-label="Countdown to January 2, 2027 at 12:00 AM IST"
+          aria-label="Countdown to January 2, 2027 at 6:00 AM IST"
         />
       </div>
     </div>
