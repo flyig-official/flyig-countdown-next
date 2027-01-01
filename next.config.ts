@@ -12,7 +12,6 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["worker-mailer"],
   async headers() {
     return [
       {

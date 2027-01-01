@@ -30,3 +30,9 @@ pnpm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Python backend
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

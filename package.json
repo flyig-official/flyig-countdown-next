@@ -10,19 +10,17 @@
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/founding-d1-migration.test.mjs",
+    "test": "node --test tests/python-proxy.test.mjs",
     "lint": "eslint"
   },
   "dependencies": {
     "@fontsource-variable/outfit": "^6.0.0",
     "@opennextjs/cloudflare": "^1.21.2",
-    "@supabase/supabase-js": "^2.121.0",
     "gsap": "^3.12.7",
     "lucide-react": "^1.97.0",
     "next": "^15.2.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "worker-mailer": "^1.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
